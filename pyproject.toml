@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[project]
+name = "pv-dotenv"
+version = "0.1.0"
+description = "Drop-in replacement for python-dotenv that resolves psamvault: placeholders at runtime"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [
+    {name = "Marvinphil Annorbah", email = "mphilannorbah@gmail.com"},
+]
+keywords = ["psamvault", "dotenv", "env", "secrets", "credentials", "vault"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries",
+]
+
+dependencies = [
+    "keyring>=24.0",
+    "cryptography>=41.0",
+    "httpx>=0.25",
+]
+
+[project.urls]
+Homepage = "https://github.com/psam-717/psamvault"
+Repository = "https://github.com/psam-717/psamvault"
+Documentation = "https://github.com/psam-717/psamvault"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "pytest-httpx>=0.30",
+    "pytest-mock>=3.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["pv_dotenv*"]
