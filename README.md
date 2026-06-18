@@ -72,6 +72,17 @@ load_dotenv(override=True)
    - Sets `os.environ[KEY]` to the real value
 3. Non-`psamvault:` values (like `NODE_ENV=production`) pass through unchanged
 
+### Token auto-refresh
+
+pv-dotenv handles token expiry automatically. If your access token expires (~1 hour lifetime) while the SDK is running:
+
+1. The 401 response from the backend triggers a refresh
+2. The refresh token is used to obtain a new access token
+3. The failed request is retried with the new token
+4. The new access token is saved to your OS keychain
+
+This means long-running processes (web servers, data pipelines) don't need to re-authenticate mid-flight.
+
 ### Auth
 
 | Path | Source | Works Where |
@@ -85,6 +96,7 @@ Path A requires no setup beyond `psamvault login`. Path B is for environments wi
 
 - Python 3.10+
 - A psamvault account — `pipx install psamvault` and `psamvault login`
+- Secrets must be stored in your psamvault vault first (via `psamvault store` or the MCP `scan_and_protect` tool)
 
 ## Development
 
@@ -101,4 +113,5 @@ pytest
 | Package | What It Does |
 |---------|-------------|
 | [`psamvault-cli`](https://github.com/psam-717/psamvault-cli) | CLI + MCP server — manage your vault |
-| `pv-dotenv` | SDK — resolve placeholders at runtime |
+| `psamvault-mcp` | MCP server for AI agents — `browser_login`, `use_credential`, `scan_and_protect` |
+| `pv-dotenv` | **← you are here** — SDK — resolve placeholders at runtime |
