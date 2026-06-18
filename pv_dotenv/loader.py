@@ -64,17 +64,30 @@ def _get_access_token() -> str:
 
     Resolution order:
         1. OS keychain (Path A — from ``psamvault login``)
-        2. ``PSAMVAULT_TOKEN`` environment variable (Path B — for Docker/CI)
+        2. Keychain refresh (auto-refresh if access token is missing but
+           refresh token exists)
+        3. ``PSAMVAULT_TOKEN`` environment variable (Path B — for Docker/CI)
 
     Raises:
-        RuntimeError: If neither source provides a token.
+        RuntimeError: If no token can be obtained.
     """
     token = _get_keychain_value("session.access_token")
     if token:
         return token
+
+    # Auto-refresh: if no access token but we have a refresh token, use it
+    refresh_token = _get_keychain_value("session.refresh_token")
+    if refresh_token:
+        try:
+            new_token = _refresh_access_token()
+            return new_token
+        except RuntimeError:
+            pass  # fall through to env var / error
+
     token = os.environ.get("PSAMVAULT_TOKEN")
     if token:
         return token
+
     raise RuntimeError(
         "No access token found.\n"
         "  Path A: Run 'psamvault login' to store a token in your OS keychain.\n"
@@ -85,6 +98,72 @@ def _get_access_token() -> str:
 def _get_backend_url() -> str:
     """Return the psamvault backend API base URL."""
     return os.environ.get("PSAMVAULT_API_URL", _BACKEND_DEFAULT)
+
+
+def _refresh_access_token() -> str:
+    """Exchange the refresh token for a new access token.
+
+    POST /auth/refresh with the stored refresh token.
+    On success, updates both tokens in the OS keychain and returns
+    the new access token.
+
+    Raises:
+        RuntimeError: If the refresh token is missing or the server
+                      rejects it (session truly expired).
+    """
+    refresh_token = _get_keychain_value("session.refresh_token")
+    if not refresh_token:
+        raise RuntimeError(
+            "Session expired. Run 'psamvault login' to re-authenticate."
+        )
+
+    backend = _get_backend_url()
+    resp = httpx.post(
+        f"{backend}/auth/refresh",
+        json={"refresh_token": refresh_token},
+        timeout=15,
+    )
+    if resp.status_code != 200:
+        raise RuntimeError(
+            "Session expired. Run 'psamvault login' to re-authenticate."
+        )
+
+    data = resp.json()
+    new_access = data["access_token"]
+    new_refresh = data.get("refresh_token", refresh_token)
+
+    # Persist both tokens
+    keyring.set_password(_KEYRING_SERVICE, "session.access_token", new_access)
+    keyring.set_password(_KEYRING_SERVICE, "session.refresh_token", new_refresh)
+
+    return new_access
+
+
+def _authenticated_get(url: str, token: str, timeout: int = 10) -> httpx.Response:
+    """GET with Bearer auth, auto-refreshing the token on 401.
+
+    If the server returns 401, this function:
+        1. Calls ``_refresh_access_token()`` to get a fresh token
+        2. Retries the original request with the new token
+        3. Returns the response (or raises on second 401)
+
+    Args:
+        url:     Full URL to GET.
+        token:   Current Bearer access token.
+        timeout: Request timeout in seconds.
+
+    Returns:
+        The HTTP response (status may be non-200 on retry).
+    """
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = httpx.get(url, headers=headers, timeout=timeout)
+
+    if resp.status_code == 401:
+        new_token = _refresh_access_token()
+        headers = {"Authorization": f"Bearer {new_token}"}
+        resp = httpx.get(url, headers=headers, timeout=timeout)
+
+    return resp
 
 
 # ── Crypto helpers (mirrors mcp_server/crypto.py logic) ───────────────────
@@ -151,24 +230,27 @@ def resolve_value(name: str, *, project_name: Optional[str] = None) -> str:
     used_name: Optional[str] = None
 
     for try_name in names_to_try:
-        resp = httpx.get(
+        encrypted_entry = None
+        resp = _authenticated_get(
             f"{backend}/apikeys/{try_name}",
-            headers={"Authorization": f"Bearer {token}"},
+            token=token,
             timeout=10,
         )
-        if resp.status_code == 404:
-            continue
-        if resp.status_code != 200:
-            continue
-        encrypted_entry = resp.json()
-        used_name = try_name
-        break
+        if resp.status_code == 200:
+            encrypted_entry = resp.json()
+            used_name = try_name
+            break
+        # 401 means refresh failed — session truly expired
+        if resp.status_code == 401:
+            raise RuntimeError(
+                "Session expired. Run 'psamvault login' to re-authenticate."
+            )
 
     # Fallback to vault entries
     if encrypted_entry is None:
-        resp = httpx.get(
+        resp = _authenticated_get(
             f"{backend}/vault/{name}",
-            headers={"Authorization": f"Bearer {token}"},
+            token=token,
             timeout=10,
         )
         if resp.status_code == 200:
